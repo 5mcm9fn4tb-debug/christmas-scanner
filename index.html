@@ -1,0 +1,329 @@
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Christmas Scanner</title>
+
+<script src="https://unpkg.com/html5-qrcode"></script>
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  padding: 20px;
+  background: #101827;
+  color: white;
+  font-family: Arial, sans-serif;
+  text-align: center;
+}
+
+.container { max-width: 480px; margin: auto; }
+h1 { color: #f0c879; }
+
+.card {
+  background: #1d2a3c;
+  border-radius: 18px;
+  padding: 20px;
+  margin: 16px 0;
+}
+
+.total {
+  font-size: 64px;
+  font-weight: bold;
+  color: #f0c879;
+}
+
+.groups {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.group {
+  background: #29394e;
+  padding: 14px 5px;
+  border-radius: 12px;
+}
+
+.number {
+  font-size: 30px;
+  font-weight: bold;
+  color: #f0c879;
+}
+
+button, select {
+  width: 100%;
+  padding: 15px;
+  border: none;
+  border-radius: 12px;
+  font-size: 17px;
+  margin-top: 12px;
+}
+
+button {
+  background: #d7ad61;
+  color: #172033;
+  font-weight: bold;
+}
+
+button:disabled { opacity: 0.5; }
+
+#reader {
+  background: white;
+  border-radius: 12px;
+  overflow: hidden;
+  margin-top: 15px;
+}
+
+#status {
+  padding: 15px;
+  font-weight: bold;
+  min-height: 50px;
+}
+
+.success { color: #65e69a; }
+.error { color: #ff7777; }
+
+.hint {
+  color: #aab8ca;
+  font-size: 13px;
+}
+</style>
+</head>
+
+<body>
+<div class="container">
+
+<h1>🎄 Christmas Scanner</h1>
+<p class="hint">Рождественская раздача подарков</p>
+
+<div class="card">
+  <div class="hint">ВСЕГО ВЫПОЛНЕНО</div>
+  <div class="total" id="total">0</div>
+  <div class="hint">Заданий</div>
+</div>
+
+<div class="card">
+  <h3>Результаты групп</h3>
+  <div class="groups">
+    <div class="group">
+      <div>Группа 1</div>
+      <div class="number" id="g1">0</div>
+    </div>
+    <div class="group">
+      <div>Группа 2</div>
+      <div class="number" id="g2">0</div>
+    </div>
+    <div class="group">
+      <div>Группа 3</div>
+      <div class="number" id="g3">0</div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <h3>Выберите свою группу</h3>
+
+  <select id="group">
+    <option value="1">Группа 1</option>
+    <option value="2">Группа 2</option>
+    <option value="3">Группа 3</option>
+  </select>
+
+  <div id="reader"></div>
+
+  <button id="start" onclick="startScanner()">
+    📷 Включить сканер
+  </button>
+
+  <button id="next" onclick="armScanner()" disabled>
+    Следующий ребёнок
+  </button>
+
+  <div id="status">Готов к работе</div>
+  <div class="hint">Рабочие даты: 24–26 декабря 2026</div>
+</div>
+
+</div>
+
+<script>
+const API = 'https://script.google.com/macros/s/AKfycbwisY7xBxcnP-b5eC0NRTGOlmECGqahnozEbFmC7m4AXz8fU64te2M_HCx1FrlVbRr46w/exec';
+
+const TOKEN = 'CHRISTMAS-2026-TICKET';
+
+let scanner = null;
+let armed = false;
+let busy = false;
+let audioContext = null;
+let callbackCounter = 0;
+
+function showStatus(message, type) {
+  const el = document.getElementById('status');
+  el.textContent = message;
+  el.className = type || '';
+}
+
+function requestAPI(params) {
+  return new Promise((resolve, reject) => {
+    const callback = 'christmasCallback' + (++callbackCounter);
+
+    const script = document.createElement('script');
+    const query = new URLSearchParams({
+      ...params,
+      callback: callback
+    });
+
+    let finished = false;
+
+    const timer = setTimeout(() => {
+      finish();
+      reject(new Error('Сервер не ответил. Проверь интернет.'));
+    }, 20000);
+
+    function finish() {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      delete window[callback];
+      script.remove();
+    }
+
+    window[callback] = data => {
+      finish();
+      resolve(data);
+    };
+
+    script.onerror = () => {
+      finish();
+      reject(new Error('Не удалось связаться с сервером.'));
+    };
+
+    script.src = API + '?' + query.toString();
+    document.body.appendChild(script);
+  });
+}
+
+function refreshStats() {
+  requestAPI({ action: 'stats' })
+    .then(data => {
+      document.getElementById('total').textContent = data.total;
+      document.getElementById('g1').textContent = data.groups[0];
+      document.getElementById('g2').textContent = data.groups[1];
+      document.getElementById('g3').textContent = data.groups[2];
+    })
+    .catch(err => showStatus(err.message, 'error'));
+}
+
+function beep() {
+  try {
+    if (!audioContext) return;
+
+    const oscillator = audioContext.createOscillator();
+    const gain = audioContext.createGain();
+
+    oscillator.connect(gain);
+    gain.connect(audioContext.destination);
+
+    oscillator.frequency.value = 1100;
+    gain.gain.value = 0.3;
+
+    oscillator.start();
+    oscillator.stop(audioContext.currentTime + 0.18);
+  } catch (e) {}
+}
+
+async function startScanner() {
+  if (scanner) return;
+
+  try {
+    const Audio = window.AudioContext || window.webkitAudioContext;
+    if (Audio) {
+      audioContext = new Audio();
+      await audioContext.resume();
+    }
+
+    if (!window.Html5Qrcode) {
+      throw new Error('Не загрузилась библиотека QR-сканера.');
+    }
+
+    scanner = new Html5Qrcode('reader');
+
+    await scanner.start(
+      { facingMode: 'environment' },
+      { fps: 10, qrbox: { width: 230, height: 230 } },
+      onScan
+    );
+
+    document.getElementById('start').disabled = true;
+    armed = true;
+
+    showStatus('Сканер включён. Наведите на QR-код.');
+
+  } catch (err) {
+    if (scanner) {
+      try { await scanner.stop(); } catch (e) {}
+      try { scanner.clear(); } catch (e) {}
+    }
+
+    scanner = null;
+    showStatus('Ошибка камеры: ' + err.message, 'error');
+  }
+}
+
+async function onScan(decodedText) {
+  if (!armed || busy) return;
+
+  armed = false;
+  busy = true;
+  document.getElementById('next').disabled = true;
+
+  if (decodedText !== TOKEN) {
+    busy = false;
+    showStatus('Неверный QR-код!', 'error');
+    document.getElementById('next').disabled = false;
+    return;
+  }
+
+  showStatus('Проверяем билет...');
+
+  try {
+    const data = await requestAPI({
+      action: 'scan',
+      token: TOKEN,
+      group: document.getElementById('group').value
+    });
+
+    if (!data.success) {
+      throw new Error(data.error || 'Ошибка сервера');
+    }
+
+    refreshStats();
+    beep();
+
+    showStatus('✓ ПИП! ЗАДАНИЕ ЗАСЧИТАНО', 'success');
+    document.getElementById('next').disabled = false;
+
+  } catch (err) {
+    showStatus(err.message, 'error');
+    document.getElementById('next').disabled = false;
+  }
+
+  busy = false;
+}
+
+function armScanner() {
+  if (busy) return;
+
+  armed = true;
+  document.getElementById('next').disabled = true;
+  showStatus('Готов! Можно сканировать следующий тикет.');
+}
+
+refreshStats();
+setInterval(refreshStats, 5000);
+</script>
+</body>
+</html>
